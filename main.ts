@@ -26,25 +26,40 @@ const source = join(here, "entry.png");
 const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 const target = join(outDir, "entry.png");
 
+// Validate the shipped image before anything is written: it must be
+// non-empty and start with the real PNG signature, so a damaged entry
+// file fails here, loudly, instead of reaching the judge broken.
+function validatePng(image: Buffer, sourcePath: string): void {
+  if (image.length === 0) {
+    throw new Error(`entry.png is empty: ${sourcePath}`);
+  }
+  const signature = image.subarray(0, PNG_MAGIC.length);
+  if (image.length < PNG_MAGIC.length || !signature.equals(PNG_MAGIC)) {
+    throw new Error(`entry.png does not start with the PNG signature: ${sourcePath}`);
+  }
+}
+
 // Read and validate the shipped image before anything is written.
 const image = readFileSync(source);
-if (image.length === 0) {
-  throw new Error(`entry.png is empty: ${source}`);
-}
-if (image.length < PNG_MAGIC.length || !image.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
-  throw new Error(`entry.png does not start with the PNG signature: ${source}`);
+validatePng(image, source);
+
+// Copy the image to the output directory, creating that directory if
+// needed, and confirm the copy is complete (same byte count as the
+// source). The grader collects outputs as a different user, so leave
+// the file readable by everyone (mode 0644) rather than relying on
+// the umask. The bytes written are exactly the source bytes.
+function copyVerified(sourcePath: string, targetPath: string, expectedBytes: number): number {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  copyFileSync(sourcePath, targetPath);
+  chmodSync(targetPath, 0o644);
+  const copiedBytes = statSync(targetPath).size;
+  if (copiedBytes !== expectedBytes) {
+    throw new Error(
+      `copy incomplete: ${targetPath} holds ${copiedBytes} bytes, source holds ${expectedBytes}`,
+    );
+  }
+  return copiedBytes;
 }
 
-// Copy it to the output directory, creating that directory if needed.
-// The grader collects outputs as a different user, so leave the file
-// readable by everyone (mode 0644) rather than relying on the umask.
-mkdirSync(outDir, { recursive: true });
-copyFileSync(source, target);
-chmodSync(target, 0o644);
-
-// Confirm the copy is complete: same byte count as the source.
-const copied = statSync(target).size;
-if (copied !== image.length) {
-  throw new Error(`copy incomplete: ${target} holds ${copied} bytes, source holds ${image.length}`);
-}
+const copied = copyVerified(source, target, image.length);
 console.log(`entry.png copied (${copied} bytes) -> ${target}`);
